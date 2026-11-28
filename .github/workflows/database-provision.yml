@@ -140,8 +140,8 @@ jobs:
           kubectl -n database-init logs -l job-name=database-init --all-containers=true --prefix=true
       - name: Remove temporary credentials
         if: always()
-        run: kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth --ignore-not-found=true
-      - name: Confirm both databases are initialized
+        run: kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth database-init-services --ignore-not-found=true
+      - name: Publish database initialization receipt
         run: |
           set -euo pipefail
           prefix="/mecanica/$TARGET_ENVIRONMENT/database/v2"

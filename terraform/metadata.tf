@@ -5,8 +5,18 @@ locals {
     operationalSha256  = local.initialization_sql_sha256
     identityVersion    = local.identity_schema_version
     identitySha256     = local.identity_initialization_sql_sha256
+    serviceDatabases   = local.service_databases
   }
-  configuration = {
+  service_configuration = merge([
+    for service, database in local.service_databases : {
+      "${service}-database-name"   = database
+      "${service}-db-user"         = local.service_credentials[service].username
+      "${service}-secret-arn"      = aws_secretsmanager_secret.application[service].arn
+      "${service}-init-db-user"    = local.service_credentials["${service}-init"].username
+      "${service}-init-secret-arn" = aws_secretsmanager_secret.application["${service}-init"].arn
+    }
+  ]...)
+  configuration = merge({
     "instance-arn"          = aws_db_instance.database.arn
     "endpoint"              = aws_db_instance.database.address
     "port"                  = tostring(aws_db_instance.database.port)
@@ -21,7 +31,7 @@ locals {
     "sql-sha256"            = local.initialization_sql_sha256
     "ssl-mode"              = "verify-full"
     "initialization-target" = jsonencode(local.initialization_target)
-  }
+  }, local.service_configuration)
 }
 
 # The provisioning workflow publishes the receipt after the initializer finishes.

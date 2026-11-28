@@ -240,4 +240,4 @@ jobs:
         run: terraform -chdir=terraform apply -no-color -lock-timeout=60s tfplan
       - name: Remove temporary credentials
         if: ${{ always() && steps.dependencies.outcome == 'success' && steps.kubeconfig.outcome == 'success' }}
-        run: kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth --ignore-not-found=true
+        run: kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth database-init-services --ignore-not-found=true

@@ -21,7 +21,12 @@ spec:
       securityContext:
         runAsUser: 999
         runAsGroup: 999
+        fsGroup: 999
       volumes:
+        - name: service-credentials
+          secret:
+            secretName: database-init-services
+            defaultMode: 0440
         - name: sql
           configMap:
             name: database-init-input
@@ -52,7 +57,8 @@ spec:
               printf '%s\n' "$AUTH_DB_PASSWORD" "$AUTH_DB_PASSWORD" |
                 PGDATABASE="$IDENTITY_DATABASE" psql -q -X -v ON_ERROR_STOP=1 -v VERBOSITY=terse -v SHOW_CONTEXT=never \
                   --single-transaction -v operational_database="$PGDATABASE" -f /sql/ProvisionAuthUser.sql
-              echo 'Operational and identity database initialization completed'
+              sh /sql/ProvisionServiceDatabases.sh /sql /service-credentials
+              echo 'Operational, identity and service database provisioning completed'
           env:
             - name: PGHOST
               valueFrom:
@@ -113,6 +119,9 @@ spec:
                   name: database-init-input
                   key: IDENTITY_SQL_SHA256
           volumeMounts:
+            - name: service-credentials
+              mountPath: /service-credentials
+              readOnly: true
             - name: sql
               mountPath: /sql
               readOnly: true
