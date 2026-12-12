@@ -1,0 +1,17 @@
+{
+  "atendimento": {
+    "repository": "GerenciamentoMecanicaAtendimento",
+    "revision": "2bc623124f16d2cc0a121208d7d2f3a91d90a0ed",
+    "readiness": "SELECT 1 FROM public.customers, public.vehicles, public.customer_access_sync LIMIT 0;"
+  },
+  "os": {
+    "repository": "GerenciamentoMecanicaOS",
+    "revision": "d98ea12e5c1392bf53d37c03ca0e63f1cf245d56",
+    "readiness": "SELECT 1 FROM public.orders, public.order_outbox, public.order_processed_messages LIMIT 0;"
+  },
+  "catalogo-estoque": {
+    "repository": "GerenciamentoMecanicaCatalogoEstoque",
+    "revision": "ef10cb861101fd50c62723b41a2f09376cf4e8db",
+    "readiness": "SELECT 1 FROM public.catalog, public.stock, public.order_reservations, public.order_reservation_services, public.order_reservation_materials, public.order_reservation_operations, public.reservation_outbox LIMIT 0;"
+  }
+}

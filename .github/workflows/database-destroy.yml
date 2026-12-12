@@ -235,7 +235,9 @@ jobs:
         id: kubeconfig
         run: aws eks update-kubeconfig --region us-east-1 --name "mecanica-$TARGET_ENVIRONMENT-eks"
       - name: Remove initialization Job
-        run: kubectl -n database-init delete job database-init --ignore-not-found=true --wait=true
+        run: |
+          kubectl -n database-init delete job database-init --ignore-not-found=true --wait=true
+          kubectl -n database-init delete job,configmap -l app.kubernetes.io/part-of=mecanica-database,app.kubernetes.io/component=service-initialization --ignore-not-found=true --wait=true
       - name: Apply approved plan
         run: terraform -chdir=terraform apply -no-color -lock-timeout=60s tfplan
       - name: Remove temporary credentials

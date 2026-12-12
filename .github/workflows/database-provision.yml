@@ -138,9 +138,13 @@ jobs:
           kubectl -n database-init describe job database-init
           kubectl -n database-init get pods -l job-name=database-init -o wide
           kubectl -n database-init logs -l job-name=database-init --all-containers=true --prefix=true
-      - name: Remove temporary credentials
+      - name: Initialize service databases
+        run: bash scripts/initialize-service-databases.sh
+      - name: Remove temporary initialization inputs
         if: always()
-        run: kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth database-init-services --ignore-not-found=true
+        run: |
+          kubectl -n database-init delete secret database-init-admin database-init-api database-init-auth database-init-services --ignore-not-found=true
+          kubectl -n database-init delete configmap -l app.kubernetes.io/part-of=mecanica-database,app.kubernetes.io/component=service-initialization --ignore-not-found=true
       - name: Publish database initialization receipt
         run: |
           set -euo pipefail

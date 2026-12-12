@@ -28,3 +28,11 @@ jobs:
           terraform -chdir=terraform init -backend=false -lockfile=readonly
           terraform -chdir=terraform validate -no-color
           kubectl kustomize k8s
+          bash -n scripts/initialize-service-databases.sh
+          sh -n sql/InitializeServiceDatabase.sh
+          jq -e . sql/service-schemas.json > /dev/null
+          service_job="$RUNNER_TEMP/service-database-init"
+          mkdir "$service_job"
+          cp k8s/service-database-init.yaml "$service_job/"
+          printf 'resources:\n- service-database-init.yaml\n' > "$service_job/kustomization.yaml"
+          kubectl kustomize "$service_job" > /dev/null

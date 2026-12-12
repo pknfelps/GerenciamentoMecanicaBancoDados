@@ -66,13 +66,15 @@ kubectl kustomize k8s
 | Workflow | Responsabilidade |
 |---|---|
 | [ci](.github/workflows/ci.yml) | Valida Terraform/Kustomize em PR, sem provisionar |
-| [database-provision](.github/workflows/database-provision.yml) | Plano salvo → aprovação → apply; aguarda o Job, remove Secrets temporários e publica initialized para os dois esquemas |
+| [database-provision](.github/workflows/database-provision.yml) | Plano salvo → aprovação → apply; aguarda os Jobs, remove os insumos temporários e publica `initialized` |
 | [database-destroy](.github/workflows/database-destroy.yml) | Verifica API/auth e resíduos antes do plano/aplicação de descarte |
 | [aws-oidc-check](.github/workflows/aws-oidc-check.yml) | Diagnóstico de autenticação OIDC |
 
 database-provision inicia automaticamente por push/merge em develop/hom ou main/prd, mantendo plano salvo → aprovação → apply. O disparo manual permanece disponível; destroy e diagnóstico continuam manuais. AWS_ROLE_ARN nos Environments. Região us-east-1, conta 121754142617. A base deve existir antes do plan do banco. Estados separados por ambiente, locking e aplicação exclusiva do plano aprovado.
 
-Passwords usam recursos ephemeral/write-only; não publicar valores, estados ou TF_LOG. O Job remove suas três credenciais Kubernetes temporárias também em falha. Inicializa somente banco vazio; marcador incompatível interrompe sem reset ou migração automática.
+O Job `database-init` inicializa os bancos legado e de Identidade e provisiona os databases e papéis de Atendimento, OS e Catálogo e Estoque. O workflow então executa [um Job por microsserviço](k8s/service-database-init.yaml). Os Jobs aplicam o schema, a carga de teste definida pelo serviço e os grants usando o papel de inicialização. Cada Job executa a consulta de readiness com o papel de aplicação antes de liberar o recibo do workflow.
+
+O [manifesto de fontes](sql/service-schemas.json) fixa os commits dos SQLs e registra as consultas de readiness. Ao atualizar um commit, confira a consulta com o serviço. O marcador usa o hash do schema e dos grants para permitir uma reexecução compatível. Um database preenchido sem marcador válido interrompe o Job. O resumo do workflow registra as revisões verificadas. As credenciais vêm dos Secrets temporários criados com atributos write-only. O workflow remove os Secrets e os ConfigMaps dos SQLs ao terminar.
 
 ## Ciclo de vida
 
