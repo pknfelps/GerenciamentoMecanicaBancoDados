@@ -67,7 +67,7 @@ kubectl kustomize k8s
 |---|---|
 | [ci](.github/workflows/ci.yml) | Valida Terraform/Kustomize em PR, sem provisionar |
 | [database-provision](.github/workflows/database-provision.yml) | Plano salvo → aprovação → apply; aguarda o Job, remove Secrets temporários e publica initialized para os dois esquemas |
-| [database-destroy](.github/workflows/database-destroy.yml) | Verifica API/auth e resíduos antes do plano/aplicação de descarte |
+| [database-destroy](.github/workflows/database-destroy.yml) | Confere Gateway, workloads, funções e rede antes do plano e novamente antes do apply; confirma RDS, subnet group e SG removidos |
 | [aws-oidc-check](.github/workflows/aws-oidc-check.yml) | Diagnóstico de autenticação OIDC |
 
 database-provision inicia automaticamente por push/merge em develop/hom ou main/prd, mantendo plano salvo → aprovação → apply. O disparo manual permanece disponível; destroy e diagnóstico continuam manuais. AWS_ROLE_ARN nos Environments. Região us-east-1, conta 121754142617. A base deve existir antes do plan do banco. Estados separados por ambiente, locking e aplicação exclusiva do plano aprovado.
@@ -76,6 +76,8 @@ Passwords usam recursos ephemeral/write-only; não publicar valores, estados ou 
 
 ## Ciclo de vida
 
-Provisionar base → banco → Serverless (email antes de auth) → API → Gateway. Descartar Gateway → API/auth → banco/email → base.
+Provisionar base → banco → Serverless (email antes de auth) → workloads → Gateway. Descartar Gateway/VPC Link → workloads e Auth/Authorizer → Email e sua fila → filas/bancos → base. O banco exige todos os consumidores ausentes e segue plano salvo → aprovação → nova conferência → aplicação do mesmo plano. A fronteira do plano exclui bootstrap, artefatos/imagens e New Relic persistente. Falha de consulta não significa ausência; dependências remanescentes são registradas no resumo e no artefato JSON para retomada.
+
+O workflow fixa a revisão de Infraestrutura que contém as verificações e etapas comuns. Publique essa revisão e aplique bootstrap/base atualizados antes da próxima rodada. A conferência usa uma identidade só de leitura, com acesso aos namespaces necessários, sem ampliar a edição da role do banco. Para confirmar uma remoção já efetuada, use `verify-removal` na Infraestrutura, etapa `postgresql-removed`. [Contrato de descarte](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/develop/operations/environment-removal.md).
 
 skip_final_snapshot=true e ausência de proteção de exclusão refletem banco demonstrativo descartável. O destroy perde cadastros, OSs, histórico e desafios; não há preservação automática por snapshot final. Recursos persistentes do bootstrap têm ciclo independente.
