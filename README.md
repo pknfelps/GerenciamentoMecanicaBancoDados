@@ -1,48 +1,42 @@
 # Gerenciamento Mecânica — Banco de dados
 
-RDS PostgreSQL privado provisionado por Terraform, com esquema/seeds SQL e Job Kubernetes de inicialização.
+RDS PostgreSQL privado compartilhado por ambiente. Este repositório provisiona a instância, databases e papéis, além do Job administrativo de inicialização; os serviços extraídos instalam seus próprios schemas.
 
 ## Fontes e arquitetura
 
-~~~mermaid
+[Topologia e propriedade dos recursos da Fase 4](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/c46a44eff6b198a08edb62f0ee91141c5872dcda/docs/arquitetura/topologia.md).
+
+```mermaid
 flowchart LR
-    BASE["Base: rede e EKS / SSM"] -.-> TF
-    subgraph REPO["Repositorio do banco"]
-        TF["Terraform"]
-        SQL["Init.sql, InitIdentity.sql e grants"] --> JOB["Job database-init"]
-        TF -.->|ConfigMap e Secrets temporarios| JOB
-        TF --> META["Catalogo SSM database/v2"]
-    end
-    subgraph RDS["RDS PostgreSQL privado"]
-        DB[("mecanica")]
-        ID[("mecanica_identity")]
-    end
-    TF -->|provisiona| RDS
-    JOB -->|esquema, seeds e grants| DB
-    JOB -->|esquema, seeds e grants| ID
-    API["API / mecanica_api"] -->|TLS VerifyFull| DB
-    AUTH["AuthFunction / mecanica_auth"] -->|TLS VerifyFull| ID
-    META -.->|metadados| API
-    META -.->|metadados| AUTH
-~~~
+    BASE["Infraestrutura: rede, EKS e namespace database-init"] -.-> TF["BancoDados: Terraform e Job administrativo"]
+    TF --> RDS["Uma instância RDS por ambiente"]
+    RDS --- A[("mecanica_atendimento")]
+    RDS --- O[("mecanica_os")]
+    RDS --- C[("mecanica_catalogo_estoque")]
+    RDS --- I[("mecanica_identity")]
+    RDS --- L[("mecanica — API legada")]
+    AT["Atendimento: Job de schema e runtime próprios"] --> A
+    OS["OS: Job de schema e runtime próprios"] --> O
+    CE["Catálogo e Estoque: Job de schema e runtime próprios"] --> C
+    AUTH["AuthFunction / Serverless"] --> I
+    TF -->|"SQL de Identidade e legado"| I
+    TF --> L
+```
 
 | Fonte | Responsabilidade |
-|---|---|
-| [terraform](terraform) | RDS/rede, credenciais, catálogo SSM database/v2 e entradas temporárias do Job |
-| [Init.sql](sql/Init.sql) | Esquema operacional 2.1.0 e seeds de mecanica |
-| [InitIdentity.sql](sql/InitIdentity.sql) | Esquema 1.0.0 e seeds de mecanica_identity |
-| [ProvisionApiUser.sql](sql/ProvisionApiUser.sql) | Credencial e permissões da API |
-| [ProvisionAuthUser.sql](sql/ProvisionAuthUser.sql) | Credencial e permissões do database de identidade |
-| [database-init.yaml](k8s/database-init.yaml) | Job no namespace database-init |
-| [SCHEMA.md](docs/SCHEMA.md) | Estrutura, inicialização e permissões |
+| --- | --- |
+| [terraform/rds.tf](terraform/rds.tf) e [network.tf](terraform/network.tf) | RDS PostgreSQL 16.15/db.t3.micro, Single-AZ, 20 GiB gp3, privado/criptografado e SG 5432. |
+| [credentials.tf](terraform/credentials.tf) e [ProvisionServiceDatabases.sh](sql/ProvisionServiceDatabases.sh) | Credenciais, databases `mecanica_atendimento`, `mecanica_os`, `mecanica_catalogo_estoque` e papéis init/app separados, sem CONNECT público. |
+| [database-init.yaml](k8s/database-init.yaml) e [initialization.tf](terraform/initialization.tf) | Job administrativo, ConfigMap de entrada e Secrets temporários no namespace `database-init`. |
+| [InitIdentity.sql](sql/InitIdentity.sql) | Fonte física atual do schema/carga de `mecanica_identity`, domínio funcional de Serverless, aplicada pelo Job administrativo. |
+| [Init.sql](sql/Init.sql), [ProvisionApiUser.sql](sql/ProvisionApiUser.sql) e [ProvisionAuthUser.sql](sql/ProvisionAuthUser.sql) | Inicialização e permissões dos databases legado `mecanica` e Identidade. |
+| [metadata.tf](terraform/metadata.tf) | Catálogo SSM `database/v2`; não há leitura do estado Terraform de outro proprietário. |
 
-A API usa mecanica_api em mecanica. AuthFunction usa mecanica_auth em mecanica_identity, com contas internas, cópia de acesso do cliente, desafios e limites. O Job usa credencial administrativa temporária para criar e conferir os esquemas e conceder os grants. Os serviços correlacionam o cliente pelo UUID da aplicação.
+Atendimento, OS e Catálogo e Estoque mantêm seus SQLs e executam Jobs de schema/carga no próprio namespace pelo workflow de deploy. Seus runtimes usam o papel app do respectivo database com TLS e validação de hostname. BancoDados provisiona databases e papéis, mas não administra esses schemas. Pagamento usa somente DynamoDB e não depende de um database neste RDS. O Compositor não possui armazenamento próprio.
 
-RDS PostgreSQL 16.15/db.t3.micro, Single-AZ, 20 GiB gp3, privado/criptografado e TLS VerifyFull. Terraform 1.15.9 e providers fixados no lockfile. A base fornece rede/EKS/namespace por SSM; o banco não lê estado Terraform de outro repositório.
+O desenho aprovado atribui o schema de Identidade a Serverless; na revisão atual o SQL continua versionado aqui e é aplicado pelo Job deste repositório. Não há cópia SQL sendo obtida de Serverless no provisionamento. A documentação registra essa diferença sem migrar os arquivos. O database `mecanica` e a inicialização legada continuam declarados e não representam um database compartilhado pelos serviços extraídos.
 
-[Justificativa, relacionamentos e ER](https://github.com/pknfelps/GerenciamentoMecanicaSistema/blob/develop/docs/arquitetura/BANCO_E_MODELO.md) · [Contratos entre repositórios](https://github.com/pknfelps/GerenciamentoMecanicaSistema/blob/develop/docs/arquitetura/CONTRATOS_ENTRE_REPOSITORIOS.md).
-
-O banco não expõe HTTP. [Swagger/Postman da API](https://github.com/pknfelps/GerenciamentoMecanicaSistema/blob/develop/postman/README.md) e [contrato da autenticação](https://github.com/pknfelps/GerenciamentoMecanicaServerless/blob/develop/contracts/openapi.json) pertencem aos respectivos consumidores. Não há Dockerfile próprio; o Job usa a imagem oficial PostgreSQL.
+Terraform 1.15.9 e providers fixados no lockfile. A base fornece rede/EKS/namespace por SSM. O banco não expõe HTTP nem tem Dockerfile próprio: o Job usa a imagem oficial PostgreSQL. Contratos HTTP pertencem aos consumidores, identificados na visão geral.
 
 ## Execução local
 
@@ -67,7 +61,7 @@ kubectl kustomize k8s
 |---|---|
 | [ci](.github/workflows/ci.yml) | Valida Terraform/Kustomize em PR, sem provisionar |
 | [database-provision](.github/workflows/database-provision.yml) | Plano salvo → aprovação → apply; aguarda o Job, remove Secrets temporários e publica initialized para os dois esquemas |
-| [database-destroy](.github/workflows/database-destroy.yml) | Verifica API/auth e resíduos antes do plano/aplicação de descarte |
+| [database-destroy](.github/workflows/database-destroy.yml) | Confere Gateway, workloads, funções e rede antes do plano e novamente antes do apply; confirma RDS, subnet group e SG removidos |
 | [aws-oidc-check](.github/workflows/aws-oidc-check.yml) | Diagnóstico de autenticação OIDC |
 
 database-provision inicia automaticamente por push/merge em develop/hom ou main/prd, mantendo plano salvo → aprovação → apply. O disparo manual permanece disponível; destroy e diagnóstico continuam manuais. AWS_ROLE_ARN nos Environments. Região us-east-1, conta 121754142617. A base deve existir antes do plan do banco. Estados separados por ambiente, locking e aplicação exclusiva do plano aprovado.
@@ -76,6 +70,8 @@ Passwords usam recursos ephemeral/write-only; não publicar valores, estados ou 
 
 ## Ciclo de vida
 
-Provisionar base → banco → Serverless (email antes de auth) → API → Gateway. Descartar Gateway → API/auth → banco/email → base.
+Provisionar base → banco → Serverless (email antes de auth) → workloads → Gateway. Descartar Gateway/VPC Link → workloads e Auth/Authorizer → Email e sua fila → filas/bancos → base. O banco exige todos os consumidores ausentes e segue plano salvo → aprovação → nova conferência → aplicação do mesmo plano. A fronteira do plano exclui bootstrap, artefatos/imagens e New Relic persistente. Falha de consulta não significa ausência; dependências remanescentes são registradas no resumo e no artefato JSON para retomada.
+
+O workflow fixa a revisão de Infraestrutura que contém as verificações e etapas comuns. Publique essa revisão e aplique bootstrap/base atualizados antes da próxima rodada. A conferência usa uma identidade só de leitura, com acesso aos namespaces necessários, sem ampliar a edição da role do banco. Para confirmar uma remoção já efetuada, use `verify-removal` na Infraestrutura, etapa `postgresql-removed`. [Contrato de descarte](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/develop/operations/environment-removal.md).
 
 skip_final_snapshot=true e ausência de proteção de exclusão refletem banco demonstrativo descartável. O destroy perde cadastros, OSs, histórico e desafios; não há preservação automática por snapshot final. Recursos persistentes do bootstrap têm ciclo independente.
