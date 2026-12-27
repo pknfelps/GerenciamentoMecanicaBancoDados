@@ -125,11 +125,20 @@ jobs:
         run: aws eks update-kubeconfig --region us-east-1 --name "mecanica-$TARGET_ENVIRONMENT-eks"
       - name: Apply approved plan
         run: terraform -chdir=terraform apply -no-color -lock-timeout=60s tfplan
+      - name: Check out pinned readiness verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: pknfelps/GerenciamentoMecanicaInfraestrutura
+          ref: b118a5024d2414499f917d911e09ce181565ad4b
+          path: .readiness-infrastructure
+          persist-credentials: false
       - name: Initialize schema
         id: initialize
         run: |
+          set -euo pipefail
+          kubectl -n database-init delete configmap database-readiness --ignore-not-found=true
           kubectl -n database-init delete job database-init --ignore-not-found=true --wait=true
-          kubectl apply -f k8s/database-init.yaml
+          kubectl annotate --local -f k8s/database-init.yaml "mecanica/source-sha=$GITHUB_SHA" --overwrite -o yaml | kubectl apply -f -
           kubectl -n database-init wait --for=condition=complete job/database-init --timeout=900s
           kubectl -n database-init logs job/database-init
       - name: Diagnose initialization failure
@@ -147,5 +156,24 @@ jobs:
           prefix="/mecanica/$TARGET_ENVIRONMENT/database/v2"
           target="$(aws ssm get-parameter --name "$prefix/initialization-target" --query 'Parameter.Value' --output text)"
           receipt="$(jq -cer --arg commit "$GITHUB_SHA" '. + {commit: $commit}' <<< "$target")"
+          export INITIALIZATION_TARGET="$target"
+          python3 -B - <<'PY'
+          import json, os, subprocess, sys
+          sys.path.insert(0, '.readiness-infrastructure/operations')
+          from readiness import platform_receipt
+          completed = json.loads(subprocess.check_output(['kubectl', '-n', 'database-init', 'get', 'job/database-init', '-o', 'json'], text=True))
+          evidence = platform_receipt(completed, json.loads(os.environ['INITIALIZATION_TARGET']), os.environ['GITHUB_SHA'], os.environ['TARGET_ENVIRONMENT'])
+          obj = {'apiVersion':'v1','kind':'ConfigMap','metadata':{'namespace':'database-init','name':'database-readiness'},'data':{'receipt.json':json.dumps(evidence)}}
+          subprocess.run(['kubectl', 'apply', '-f', '-'], input=json.dumps(obj), text=True, check=True)
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'], 'database-readiness.json').write_text(json.dumps(evidence) + '\n', encoding='utf-8')
+          PY
           aws ssm put-parameter --name "$prefix/initialized" --type String --overwrite --value "$receipt" > /dev/null
           printf '\nDatabases initialized for commit `%s`.\n\n`%s`\n' "$GITHUB_SHA" "$receipt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve database initialization evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: readiness-database-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/database-readiness.json
+          if-no-files-found: ignore
