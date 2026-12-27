@@ -75,3 +75,7 @@ Provisionar base → banco → Serverless (email antes de auth) → workloads �
 O workflow fixa a revisão de Infraestrutura que contém as verificações e etapas comuns. Publique essa revisão e aplique bootstrap/base atualizados antes da próxima rodada. A conferência usa uma identidade só de leitura, com acesso aos namespaces necessários, sem ampliar a edição da role do banco. Para confirmar uma remoção já efetuada, use `verify-removal` na Infraestrutura, etapa `postgresql-removed`. [Contrato de descarte](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/develop/operations/environment-removal.md).
 
 skip_final_snapshot=true e ausência de proteção de exclusão refletem banco demonstrativo descartável. O destroy perde cadastros, OSs, histórico e desafios; não há preservação automática por snapshot final. Recursos persistentes do bootstrap têm ciclo independente.
+
+## Gates de prontidão da subida
+
+Os contratos da REQ-09-12 distinguem base, dados, aplicações e entrada pública e bloqueiam o avanço diante de dependência incompleta ou de outra revisão. [Alterações deste proprietário, integração e aceite em Hom](docs/evidencias/req-09-12-prontidao.md).
