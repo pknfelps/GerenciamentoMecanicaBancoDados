@@ -1,9 +1,22 @@
 name: database-provision
-run-name: database-provision / ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }} / ${{ github.ref_name }}
+run-name: ${{ inputs.operation_id && format('cycle:{0}:{1}', inputs.operation_id, inputs.operation_step) || github.workflow }}
 
 on:
   workflow_dispatch:
     inputs:
+      expected_revision:
+        type: string
+        default: ''
+        description: Frozen repository SHA supplied by the coordinating operation
+      operation_id:
+        type: string
+        default: ''
+      operation_step:
+        type: string
+        default: ''
+      environment_lock:
+        type: string
+        default: ''
       environment:
         description: 'Destino: develop/hom ou main/prd'
         required: true
@@ -26,7 +39,19 @@ env:
   CHECKPOINT_DISABLE: '1'
 
 jobs:
+  lease:
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-operation-lease.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      component: database
+      operation: provision
+      environment_lock: ${{ inputs.environment_lock || '' }}
+      expected_revision: ${{ inputs.expected_revision || '' }}
   plan:
+    needs: [lease]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
@@ -38,10 +63,23 @@ jobs:
     defaults:
       run:
         working-directory: terraform
+    env:
+      ENVIRONMENT_LOCK: ${{ needs.lease.outputs.receipt }}
+      LEASE_COMPONENT: database
+      LEASE_OPERATION: provision
+      LEASE_ENVIRONMENT: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      EXPECTED_REVISION: ${{ inputs.expected_revision || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out pinned operation contracts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: pknfelps/GerenciamentoMecanicaInfraestrutura
+          ref: 323b16ce6f38fd887b4ac03371915ed783024504
+          path: .operation-tools
           persist-credentials: false
       - name: Check branch and environment
         run: |
@@ -63,6 +101,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           allowed-account-ids: '121754142617'
           role-session-name: database-plan-${{ github.run_id }}
+      - name: Verify the frozen operation lease before owner mutations
+        run: python3 -B "$GITHUB_WORKSPACE/.operation-tools/operations/cycle_lease.py" verify --environment "$LEASE_ENVIRONMENT" --component "$LEASE_COMPONENT" --operation "$LEASE_OPERATION" --expected "$EXPECTED_REVISION" --receipt "$ENVIRONMENT_LOCK"
       - run: terraform init -backend-config="backends/$TARGET_ENVIRONMENT.hcl" -lockfile=readonly
       - run: terraform validate -no-color
       - run: terraform plan -var-file="environments/$TARGET_ENVIRONMENT.tfvars" -out=tfplan -no-color -lock-timeout=60s
@@ -87,7 +127,7 @@ jobs:
       - run: echo 'Plano desta execucao aprovado pelo Environment protegido.'
 
   apply:
-    needs: [plan, approval]
+    needs: [lease, plan, approval]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
@@ -96,11 +136,23 @@ jobs:
       actions: read
       id-token: write
     env:
+      ENVIRONMENT_LOCK: ${{ needs.lease.outputs.receipt }}
+      LEASE_COMPONENT: database
+      LEASE_OPERATION: provision
+      LEASE_ENVIRONMENT: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      EXPECTED_REVISION: ${{ inputs.expected_revision || '' }}
       KUBECONFIG: /tmp/mecanica-kubeconfig
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out pinned operation contracts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: pknfelps/GerenciamentoMecanicaInfraestrutura
+          ref: 323b16ce6f38fd887b4ac03371915ed783024504
+          path: .operation-tools
           persist-credentials: false
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -112,6 +164,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           allowed-account-ids: '121754142617'
           role-session-name: database-apply-${{ github.run_id }}
+      - name: Verify the frozen operation lease before owner mutations
+        run: python3 -B "$GITHUB_WORKSPACE/.operation-tools/operations/cycle_lease.py" verify --environment "$LEASE_ENVIRONMENT" --component "$LEASE_COMPONENT" --operation "$LEASE_OPERATION" --expected "$EXPECTED_REVISION" --receipt "$ENVIRONMENT_LOCK"
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.plan.outputs.artifact_id }}
@@ -129,7 +183,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: pknfelps/GerenciamentoMecanicaInfraestrutura
-          ref: b118a5024d2414499f917d911e09ce181565ad4b
+          ref: 323b16ce6f38fd887b4ac03371915ed783024504
           path: .readiness-infrastructure
           persist-credentials: false
       - name: Initialize schema
@@ -177,3 +231,20 @@ jobs:
           name: readiness-database-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/database-readiness.json
           if-no-files-found: ignore
+
+  release:
+    needs:
+    - lease
+    - apply
+    if: ${{ always() && needs.lease.outputs.owned_receipt != '' && (needs.apply.result == 'success') }}
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-operation-lease.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      component: database
+      operation: provision
+      command: release
+      environment_lock: ${{ needs.lease.outputs.owned_receipt }}
+      expected_revision: ${{ inputs.expected_revision || '' }}
